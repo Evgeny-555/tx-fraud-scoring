@@ -52,11 +52,12 @@ At the validation-calibrated `0.5%` queue cutoff (`0.9725`), the Champion genera
 ### Inference Latency and Load Benchmark
 
 - **ONNX Runtime microbenchmark (`champion.onnx`, single-row CPU):** `p50 = 0.130 ms`, `p95 = 0.457 ms`, `p99 = 0.833 ms` (`< 4e-7` discrepancy vs LightGBM native `predict_proba`).
-- **End-to-end HTTP `/score` load test (`2,000` real OOT events, `150` warmup, `concurrency=4`):** `115.38 RPS`, `0` errors, `0.55%` alert rate (`11` alerts); server handler latency `p50 = 2.81 ms`, `p95 = 3.51 ms`, `p99 = 3.95 ms`; client-observed HTTP latency `p50 = 34.19 ms`, `p95 = 40.24 ms`, `p99 = 42.88 ms`. Measured on Windows 11 (AMD Ryzen 7 7735H, 16 logical CPUs, 15.2 GB RAM) against a single `uvicorn` worker with `USE_FAKEREDIS=1` and `POSTGRES_DSN=""` because Docker service was stopped locally.
+- **Redpanda end-to-end stream (`2,000` real OOT events):** producer published at `959.4` events/s (`2.085s`); sequential consumer scored all `2,000` events via `FastAPI + ONNX + Docker Redis + PostgreSQL` with `0` errors, `9` alerts (`0.45%` alert rate), client `p50 = 5.28 ms`, `p95 = 6.82 ms`, `p99 = 7.90 ms`. All `2,000` champion + background shadow decisions landed in PostgreSQL (`mean |champion - shadow| = 0.0274`).
+- **Docker Compose HTTP `/score` load test (`3,000` real OOT events, `150` warmup, `concurrency=16`, 4-worker `uvicorn` container + `redis:7-alpine` + `postgres:16-alpine`):** `570.15 RPS` (`5.262s`), `0` errors, `11` alerts (`0.367%` alert rate); server handler latency `p50 = 4.28 ms`, `p95 = 9.63 ms`, `p99 = 12.59 ms`; client-observed HTTP latency `p50 = 25.22 ms`, `p95 = 40.34 ms`, `p99 = 51.75 ms` (AMD Ryzen 7 7735H, 16 logical CPUs, 15.2 GB RAM, Windows 11 Docker Desktop).
 
-### Drift Monitoring (`Train` vs `OOT`)
+### Drift Monitoring (`Train` vs `OOT` and Live Replay)
 
-Champion score PSI is `0.0027` (`stable`). Key feature CSI highlights `D15` (`0.1007`, `moderate_shift` due to elapsed account-age delta across months) and `id_02` (`0.0596`, `stable`).
+Champion score PSI is `0.0027` (`stable`) on full OOT (`118,107` rows) and `0.0053` (`stable`) on the `2,000` replayed decisions queried from PostgreSQL. Key feature CSI highlights `D15` (`0.1007`, `moderate_shift` due to elapsed account-age delta across months) and `id_02` (`0.0596`, `stable`).
 
 ## Diagnostic Plots
 
@@ -77,7 +78,7 @@ Champion score PSI is `0.0027` (`stable`). Key feature CSI highlights `D15` (`0.
 
 ## Known Limitations
 
-1. **Local load-test isolation:** The `115.38 RPS` / `42.88 ms` p99 benchmark ran against a single-worker `uvicorn` instance using in-memory `fakeredis` and disabled Postgres logging; real Docker Compose Redis/Postgres network hops and multi-worker scaling were not benchmarked on this host.
+1. **Multi-worker Prometheus counters:** `scoring-api` runs `uvicorn --workers 4` without `PROMETHEUS_MULTIPROC_DIR`; each `/metrics` scrape reports one worker's local counters rather than an aggregated sum across all four workers.
 2. **Composite entity key (`card1_card2`):** IEEE-CIS lacks an explicit `customer_id`. Missing `card2` (`1.51%`) maps to a shared `"na"` bucket, and cross-card account compromises are not linked.
 3. **Static cutoff under score drift:** A fixed validation quantile cutoff (`0.9725`) under-alerts when score means shrink under label delay (`94` alerts at `14d` naive delay vs `338` oracle), requiring periodic threshold recalibration.
 4. **External metadata dependency:** Categorical vocabularies and Platt coefficients live in `feature_metadata.json` outside `champion.onnx`, so model and metadata artifacts must be deployed atomically.
@@ -96,11 +97,12 @@ uv run python -m tx_fraud.monitoring.drift_report
 uv run pytest -v
 ```
 
-Full containerized stack (Redpanda, Redis, FastAPI + ONNX, PostgreSQL, Prometheus, Grafana):
+Full containerized stack (Redpanda on `19092`, Redis on `16379`, FastAPI + ONNX on `8000`, PostgreSQL on `15432`, Prometheus on `9090`, Grafana on `3000`):
 
 ```bash
 docker compose up -d --build
 uv run python -m tx_fraud.streaming.replay --limit 2000
 uv run python -m tx_fraud.streaming.consumer --max-events 2000
-uv run python loadtest/benchmark.py --requests 2000 --concurrency 4
+uv run python -m tx_fraud.monitoring.drift_report --postgres-dsn postgresql://fraud:fraud@localhost:15432/fraud_db
+uv run python loadtest/benchmark.py --requests 3000 --concurrency 16
 ```
