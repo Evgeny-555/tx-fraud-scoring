@@ -31,8 +31,8 @@ modeling:
   delayed_feedback_days: [14, 30]
 
 serving:
-  redis_url: redis://localhost:6379/0
-  postgres_dsn: postgresql://fraud:fraud@localhost:5432/fraud_db
+  redis_url: redis://localhost:16379/0
+  postgres_dsn: postgresql://fraud:fraud@localhost:15432/fraud_db
   kafka_bootstrap: localhost:19092
   kafka_topic: transactions.raw
   alert_threshold_source: val_capacity_0.5pct

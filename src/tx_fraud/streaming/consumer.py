@@ -22,6 +22,7 @@ def run_consumer(
     consumer = Consumer(
         {
             "bootstrap.servers": cfg.kafka_bootstrap,
+            "broker.address.family": "v4",
             "group.id": group_id,
             "auto.offset.reset": "earliest",
             "enable.auto.commit": True,

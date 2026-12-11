@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import math
 import os
 import platform
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx
@@ -35,55 +36,49 @@ def _prepare_payloads(parquet_path: Path, limit: int) -> list[dict]:
     return payloads
 
 
-async def run_benchmark(
+def run_benchmark(
     url: str,
     payloads: list[dict],
     concurrency: int,
     warmup: int,
 ) -> dict:
-    limits = httpx.Limits(max_connections=concurrency * 2, max_keepalive_connections=concurrency)
-    async with httpx.AsyncClient(limits=limits, timeout=15.0) as client:
+    with httpx.Client(timeout=15.0) as warmup_client:
         for row in payloads[:warmup]:
-            r = await client.post(url, json=row)
+            r = warmup_client.post(url, json=row)
             r.raise_for_status()
 
-        test_rows = payloads[warmup:]
-        queue: asyncio.Queue[dict] = asyncio.Queue()
-        for row in test_rows:
-            queue.put_nowait(row)
+    test_rows = payloads[warmup:]
+    thread_local = threading.local()
 
-        latencies_ms: list[float] = []
-        server_latencies_ms: list[float] = []
-        alerts = 0
-        errors = 0
+    def _get_client() -> httpx.Client:
+        client = getattr(thread_local, "client", None)
+        if client is None:
+            client = httpx.Client(timeout=15.0)
+            thread_local.client = client
+        return client
 
-        async def worker() -> None:
-            nonlocal alerts, errors
-            while True:
-                try:
-                    item = queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    return
-                t0 = time.perf_counter()
-                try:
-                    resp = await client.post(url, json=item)
-                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-                    if resp.status_code == 200:
-                        latencies_ms.append(elapsed_ms)
-                        body = resp.json()
-                        server_latencies_ms.append(float(body["latency_ms"]))
-                        if body["decision"] == "ALERT":
-                            alerts += 1
-                    else:
-                        errors += 1
-                except Exception:  # noqa: BLE001
-                    errors += 1
-                finally:
-                    queue.task_done()
+    def _send(row: dict) -> tuple[float, float | None, str | None]:
+        client = _get_client()
+        t0 = time.perf_counter()
+        try:
+            resp = client.post(url, json=row)
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            if resp.status_code == 200:
+                body = resp.json()
+                return elapsed_ms, float(body["latency_ms"]), str(body["decision"])
+            return elapsed_ms, None, None
+        except Exception:  # noqa: BLE001
+            return (time.perf_counter() - t0) * 1000.0, None, None
 
-        t_start = time.perf_counter()
-        await asyncio.gather(*(worker() for _ in range(concurrency)))
-        total_sec = time.perf_counter() - t_start
+    t_start = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        results = list(pool.map(_send, test_rows))
+    total_sec = time.perf_counter() - t_start
+
+    latencies_ms = [r[0] for r in results if r[1] is not None]
+    server_latencies_ms = [r[1] for r in results if r[1] is not None]
+    alerts = sum(1 for r in results if r[2] == "ALERT")
+    errors = sum(1 for r in results if r[1] is None)
 
     arr = np.asarray(latencies_ms, dtype=np.float64) if latencies_ms else np.array([0.0])
     srv = (
@@ -126,9 +121,9 @@ async def run_benchmark(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Async HTTP load benchmark for scoring API")
+    parser = argparse.ArgumentParser(description="Multi-thread HTTP load benchmark for scoring API")
     parser.add_argument("--config", default="configs/config.yaml")
-    parser.add_argument("--url", default="http://localhost:8000/score")
+    parser.add_argument("--url", default="http://127.0.0.1:8000/score")
     parser.add_argument("--requests", type=int, default=3000)
     parser.add_argument("--warmup", type=int, default=150)
     parser.add_argument("--concurrency", type=int, default=16)
@@ -137,7 +132,7 @@ def main() -> None:
 
     cfg = load_config(args.config)
     payloads = _prepare_payloads(cfg.processed_dir / "oot.parquet", args.requests + args.warmup)
-    res = asyncio.run(run_benchmark(args.url, payloads, args.concurrency, args.warmup))
+    res = run_benchmark(args.url, payloads, args.concurrency, args.warmup)
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)

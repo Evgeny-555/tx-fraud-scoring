@@ -26,7 +26,7 @@ def _clean_record(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def ensure_topic(bootstrap: str, topic: str) -> None:
-    admin = AdminClient({"bootstrap.servers": bootstrap})
+    admin = AdminClient({"bootstrap.servers": bootstrap, "broker.address.family": "v4"})
     md = admin.list_topics(timeout=5.0)
     if topic not in md.topics:
         fs = admin.create_topics([NewTopic(topic, num_partitions=1, replication_factor=1)])
@@ -49,7 +49,13 @@ def replay_oot(
         .head(limit)
     )
 
-    producer = Producer({"bootstrap.servers": cfg.kafka_bootstrap, "linger.ms": 5})
+    producer = Producer(
+        {
+            "bootstrap.servers": cfg.kafka_bootstrap,
+            "broker.address.family": "v4",
+            "linger.ms": 5,
+        }
+    )
     sent = 0
     t0 = time.perf_counter()
 
