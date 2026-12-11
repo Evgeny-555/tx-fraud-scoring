@@ -12,7 +12,9 @@ from onnxmltools import convert_lightgbm
 from onnxmltools.convert.common.data_types import FloatTensorType as LgbFloatTensorType
 from skl2onnx import convert_sklearn
 from skl2onnx.common.data_types import FloatTensorType
+from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
 
 from tx_fraud.features.online import AsyncRedisFeatureStore
 from tx_fraud.features.schema import CATEGORICAL_FEATURES, MISSING_TOKEN, MODEL_FEATURES, UNK_TOKEN
@@ -41,7 +43,11 @@ def _build_test_artifacts(artifacts_dir: Path) -> None:
             dims[0].dim_param = "N"
     onnx.save(gbm_onnx, str(artifacts_dir / "champion.onnx"))
 
-    lr = LogisticRegression(max_iter=200).fit(X, y)
+    lr = Pipeline([
+        ("imp", SimpleImputer(strategy="median")),
+        ("clf", LogisticRegression(max_iter=200)),
+    ])
+    lr.fit(X, y)
     lr_onnx = convert_sklearn(
         lr,
         initial_types=[("float_input", FloatTensorType([None, n_features]))],
@@ -119,6 +125,8 @@ def test_serving_contract_and_stateful_velocity(tmp_path: Path) -> None:
         )
         assert invalid.status_code == 422
 
+        # Yield event loop so background shadow scoring tasks finish before scraping /metrics
+        assert client.get("/health").status_code == 200
         metrics = client.get("/metrics")
         assert metrics.status_code == 200
         assert "tx_fraud_requests_total" in metrics.text

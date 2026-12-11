@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
+import math
 import os
 import time
 from collections.abc import AsyncIterator
@@ -139,6 +141,7 @@ def create_app(
                 await application.state.feature_store.client.aclose()
 
     application = FastAPI(title="tx-fraud-scoring", version="0.1.0", lifespan=lifespan)
+    logger = logging.getLogger(__name__)
 
     async def _run_shadow_and_log(
         engine: OnnxScoringEngine,
@@ -153,25 +156,30 @@ def create_app(
         latency_ms: float,
         velocity: dict[str, float],
     ) -> None:
-        shadow_score = engine.score_shadow(vec)
-        if shadow_score is not None:
-            SCORE_DIFF_HIST.observe(abs(champion_score - shadow_score))
-        pg_logger.enqueue(
-            DecisionRecord(
-                transaction_id=tx_id,
-                transaction_dt=tx_dt,
-                entity_id=entity_id,
-                transaction_amt=amt,
-                champion_score=champion_score,
-                shadow_score=shadow_score,
-                decision=decision,
-                threshold=engine.threshold,
-                latency_ms=latency_ms,
-                tx_count_1h=velocity["tx_count_1h"],
-                tx_sum_24h=velocity["tx_sum_24h"],
-                amt_to_avg_7d=velocity["amt_to_avg_7d"],
+        try:
+            shadow_score = engine.score_shadow(vec)
+            if shadow_score is not None and math.isfinite(shadow_score):
+                SCORE_DIFF_HIST.observe(abs(champion_score - shadow_score))
+            else:
+                shadow_score = None
+            pg_logger.enqueue(
+                DecisionRecord(
+                    transaction_id=tx_id,
+                    transaction_dt=tx_dt,
+                    entity_id=entity_id,
+                    transaction_amt=amt,
+                    champion_score=champion_score,
+                    shadow_score=shadow_score,
+                    decision=decision,
+                    threshold=engine.threshold,
+                    latency_ms=latency_ms,
+                    tx_count_1h=velocity["tx_count_1h"],
+                    tx_sum_24h=velocity["tx_sum_24h"],
+                    amt_to_avg_7d=velocity["amt_to_avg_7d"],
+                )
             )
-        )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Shadow scoring background task failed: %s", exc)
 
     @application.get("/health")
     async def health() -> dict[str, str]:
