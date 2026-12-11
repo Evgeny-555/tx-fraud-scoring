@@ -50,15 +50,15 @@ class TransactionRequest(BaseModel):
     D10: float | None = None
     D15: float | None = None
 
-    M1: str | None = None
-    M2: str | None = None
-    M3: str | None = None
+    M1: str | bool | None = None
+    M2: str | bool | None = None
+    M3: str | bool | None = None
     M4: str | None = None
-    M5: str | None = None
-    M6: str | None = None
-    M7: str | None = None
-    M8: str | None = None
-    M9: str | None = None
+    M5: str | bool | None = None
+    M6: str | bool | None = None
+    M7: str | bool | None = None
+    M8: str | bool | None = None
+    M9: str | bool | None = None
 
     id_01: float | None = None
     id_02: float | None = None

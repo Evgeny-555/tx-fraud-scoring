@@ -160,3 +160,42 @@ def test_offline_online_feature_parity() -> None:
             client.delete(key)
 
     assert max_abs_diff <= 1e-5
+
+
+def test_boolean_categorical_encoding_matches_polars() -> None:
+    vel = {k: 0.0 for k in VELOCITY_FEATURES}
+    event = {
+        "TransactionDT": 86400,
+        "TransactionAmt": 0.0,
+        "ProductCD": "W",
+        "M1": True,
+        "M2": False,
+        "M4": "M0",
+    }
+    stateless = compute_stateless_features(event)
+    df = pl.DataFrame(
+        {
+            **{col: [0.0] for col in VELOCITY_FEATURES},
+            **{col: [stateless[col]] for col in ENGINEERED_NUMERIC_FEATURES},
+            **{col: [event.get(col)] for col in RAW_NUMERIC_FEATURES},
+            **{
+                col: [None]
+                for col in CATEGORICAL_FEATURES
+                if col not in {"ProductCD", "M1", "M2", "M4"}
+            },
+            "ProductCD": ["W"],
+            "M1": pl.Series([True], dtype=pl.Boolean),
+            "M2": pl.Series([False], dtype=pl.Boolean),
+            "M4": ["M0"],
+        },
+        schema_overrides={col: pl.Float64 for col in RAW_NUMERIC_FEATURES},
+    )
+    vocab = fit_categorical_vocab(df)
+    off_vec = encode_dataframe(df, vocab)[0]
+
+    on_vec = encode_event_vector(event, vel, vocab)
+    assert np.allclose(on_vec, off_vec, equal_nan=True)
+
+    event_str_tf = {**event, "M1": "T", "M2": "F"}
+    on_vec_tf = encode_event_vector(event_str_tf, vel, vocab)
+    assert np.allclose(on_vec_tf, off_vec, equal_nan=True)

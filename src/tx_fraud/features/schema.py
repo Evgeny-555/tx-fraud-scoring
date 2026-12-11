@@ -130,6 +130,16 @@ CATEGORICAL_FEATURES: list[str] = [
     "id_31",
 ]
 
+BOOLEAN_FLAG_CATEGORICALS: set[str] = {"M1", "M2", "M3", "M5", "M6", "M7", "M8", "M9"}
+_BOOL_FLAG_MAP: dict[str, str] = {
+    "T": "true",
+    "True": "true",
+    "true": "true",
+    "F": "false",
+    "False": "false",
+    "false": "false",
+}
+
 MODEL_FEATURES: list[str] = [
     *VELOCITY_FEATURES,
     *ENGINEERED_NUMERIC_FEATURES,
@@ -200,12 +210,19 @@ def compute_stateless_features(event: Mapping[str, Any]) -> dict[str, float]:
     }
 
 
+def _polars_clean_cat_expr(col: str) -> pl.Expr:
+    expr = pl.col(col).cast(pl.String).str.strip_chars()
+    if col in BOOLEAN_FLAG_CATEGORICALS:
+        expr = expr.replace(_BOOL_FLAG_MAP)
+    return expr
+
+
 def fit_categorical_vocab(df: pl.DataFrame, max_categories: int = 200) -> dict[str, dict[str, int]]:
     vocab: dict[str, dict[str, int]] = {}
     for col in CATEGORICAL_FEATURES:
         mapping: dict[str, int] = {MISSING_TOKEN: 0, UNK_TOKEN: 1}
         counts = (
-            df.select(pl.col(col).cast(pl.String).str.strip_chars().alias("val"))
+            df.select(_polars_clean_cat_expr(col).alias("val"))
             .filter(pl.col("val").is_not_null() & (pl.col("val") != ""))
             .group_by("val")
             .len()
@@ -216,6 +233,15 @@ def fit_categorical_vocab(df: pl.DataFrame, max_categories: int = 200) -> dict[s
             mapping[val] = idx
         vocab[col] = mapping
     return vocab
+
+
+def _normalize_cat_value(name: str, val: Any) -> str:
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    s = str(val).strip()
+    if name in BOOLEAN_FLAG_CATEGORICALS:
+        return _BOOL_FLAG_MAP.get(s, s)
+    return s
 
 
 def encode_event_vector(
@@ -238,7 +264,8 @@ def encode_event_vector(
         if _is_missing(raw_val):
             values.append(float(col_vocab[MISSING_TOKEN]))
         else:
-            code = col_vocab.get(str(raw_val).strip(), col_vocab[UNK_TOKEN])
+            norm = _normalize_cat_value(name, raw_val)
+            code = col_vocab.get(norm, col_vocab[UNK_TOKEN])
             values.append(float(code))
     return np.asarray(values, dtype=np.float32)
 
@@ -250,7 +277,7 @@ def encode_dataframe(df: pl.DataFrame, vocab: Mapping[str, Mapping[str, int]]) -
 
     for col in CATEGORICAL_FEATURES:
         col_vocab = vocab[col]
-        cleaned = pl.col(col).cast(pl.String).str.strip_chars()
+        cleaned = _polars_clean_cat_expr(col)
         encoded = (
             pl.when(cleaned.is_null() | (cleaned == ""))
             .then(pl.lit(col_vocab[MISSING_TOKEN], dtype=pl.Float32))

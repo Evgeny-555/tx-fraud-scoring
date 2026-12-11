@@ -115,6 +115,13 @@ def create_app(
         if redis_store is not None:
             application.state.feature_store = redis_store
             application.state.owns_redis = False
+        elif os.environ.get("USE_FAKEREDIS") == "1":
+            import fakeredis.aioredis
+
+            application.state.feature_store = AsyncRedisFeatureStore(
+                fakeredis.aioredis.FakeRedis(decode_responses=False)
+            )
+            application.state.owns_redis = True
         else:
             application.state.feature_store = AsyncRedisFeatureStore.from_url(resolved_redis_url)
             application.state.owns_redis = True
