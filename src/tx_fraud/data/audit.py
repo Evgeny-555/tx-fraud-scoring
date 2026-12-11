@@ -28,7 +28,9 @@ def run_audit(raw_dir: Path, tx_file: str, id_file: str) -> dict:
             MAX(TransactionDT) AS dt_max,
             (MAX(TransactionDT) - MIN(TransactionDT)) / 86400.0 AS span_days,
             COUNT(DISTINCT card1) AS unique_card1,
-            COUNT(DISTINCT card1 || '_' || COALESCE(CAST(addr1 AS VARCHAR), 'NA')) AS unique_card_addr
+            COUNT(
+                DISTINCT card1 || '_' || COALESCE(CAST(addr1 AS VARCHAR), 'NA')
+            ) AS unique_card_addr
         FROM tx
         """
     ).fetchone()
@@ -56,9 +58,15 @@ def run_audit(raw_dir: Path, tx_file: str, id_file: str) -> dict:
             MAX(TransactionAmt) AS amt_max,
             AVG(TransactionAmt) AS amt_mean,
             STDDEV_SAMP(TransactionAmt) AS amt_std,
-            AVG(CASE WHEN ROUND(TransactionAmt, 2) <> TransactionAmt THEN 1.0 ELSE 0.0 END) AS subcent_frac,
-            AVG(CASE WHEN ROUND(TransactionAmt, 2) <> TransactionAmt THEN isFraud END) AS fraud_rate_subcent,
-            AVG(CASE WHEN ROUND(TransactionAmt, 2) = TransactionAmt THEN isFraud END) AS fraud_rate_twodec
+            AVG(
+                CASE WHEN ROUND(TransactionAmt, 2) <> TransactionAmt THEN 1.0 ELSE 0.0 END
+            ) AS subcent_frac,
+            AVG(
+                CASE WHEN ROUND(TransactionAmt, 2) <> TransactionAmt THEN isFraud END
+            ) AS fraud_rate_subcent,
+            AVG(
+                CASE WHEN ROUND(TransactionAmt, 2) = TransactionAmt THEN isFraud END
+            ) AS fraud_rate_twodec
         FROM tx
         """
     ).fetchone()
