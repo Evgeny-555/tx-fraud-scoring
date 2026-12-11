@@ -10,14 +10,14 @@ __pycache__/
 .coverage
 htmlcov/
 
-data/
+/data/
 *.csv
 *.parquet
 *.zip
 *.tar.gz
 
-artifacts/
-reports/*.json
+/artifacts/
+/reports/*.json
 .env
 .env.*
 LOCAL_DEFENSE_NOTES.md
