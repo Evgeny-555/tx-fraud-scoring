@@ -1,18 +1,18 @@
 # tx-fraud-scoring
 
-Real-time transaction fraud scoring and streaming feature platform built on IEEE-CIS Fraud Detection (`590,540` transactions, `3.50%` fraud rate, `182` days).
+Система скоринга транзакционного фрода в реальном времени и потокового расчета признаков на базе датасета IEEE-CIS Fraud Detection (`590,540` транзакций, доля фрода `3.50%`, горизонт `182` дня).
 
-## Problem Statement and Constraints
+## Постановка задачи и ограничения
 
-- **Delayed labels:** Chargeback confirmations arrive weeks after transaction time; naive retraining treats unmatured fraud as benign and collapses calibration.
-- **Alert queue capacity:** Manual analyst review is capped at `0.5%` of incoming transaction volume (`$15` review cost per alert, `80%` fraud recovery assumed).
-- **Latency budget:** Single-event scoring and stateful sliding-window feature lookups must run in milliseconds without train-serving skew (`<= 1e-5` parity tolerance).
+- **Delayed feedback (задержка разметки):** подтверждения чарджбэков приходят спустя недели после транзакции; наивное переобучение помечает невызревший фрод как `0` и разрушает калибровку.
+- **Пропускная способность очереди расследований (Alert Capacity):** ручной разбор ограничен `0.5%` от потока транзакций (стоимость проверки `$15` за алерт, коэффициент возврата предотвращенного фрода `80%`).
+- **Бюджет latency и feature parity:** онлайн-скоринг и расчет оконных velocity-признаков должны укладываться в миллисекунды при расхождении с offline-витриной не более `1e-5`.
 
-## Data Flow
+## Схема потока данных
 
 ```
   IEEE-CIS Raw CSVs ──> DuckDB Point-in-Time Engine ──> Train / Val / OOT Parquet
-         │                  (1h, 24h, 7d windows)                 │
+         │                  (окна 1h, 24h, 7d)                    │
          │                                                        ▼
          │                                          LightGBM + Platt / LogReg
          │                                            (ONNX Export + Metadata)
@@ -20,70 +20,70 @@ Real-time transaction fraud scoring and streaming feature platform built on IEEE
   OOT Event Replay ──> Redpanda (transactions.raw)                │
                              │                                    ▼
                              └──> Consumer ──> FastAPI (/score) <─┴─ Redis ZSET Store
-                                                 │                     (1h/24h/7d parity)
-                                                 ├──> Champion ONNX (sync response)
+                                                 │                     (parity <= 1e-5)
+                                                 ├──> Champion ONNX (синхронный ответ)
                                                  ├──> Shadow LogReg ONNX (async task)
-                                                 ├──> PostgreSQL (batched audit log)
+                                                 ├──> PostgreSQL (батчевый аудит)
                                                  └──> Prometheus / Grafana / PSI-CSI Drift
 ```
 
-## Measured Results (OOT Split: 118,107 Transactions, 4,063 Frauds)
+## Измеренные результаты (OOT-сплит: 118,107 транзакций, 4,063 фрода)
 
-Chronological split: Train `383,852` (`110.28d`, `3.42%` fraud), Validation `88,581` (`29.84d`, `3.92%` fraud), Out-of-Time Test `118,107` (`41.88d`, `3.44%` fraud).
+Хронологическое разбиение: Train `383,852` (`110.28` дн., фрод `3.42%`), Validation `88,581` (`29.84` дн., фрод `3.92%`), Out-of-Time (OOT) Test `118,107` (`41.88` дн., фрод `3.44%`).
 
-| Model / Variant | PR-AUC | ROC-AUC | Recall @ 0.5% FPR | Recall @ 1.0% FPR | Brier Score | Net Savings (0.5% Cap) |
+| Модель / Вариант | PR-AUC | ROC-AUC | Recall @ 0.5% FPR | Recall @ 1.0% FPR | Brier Score | Net Savings (лимит 0.5%) |
 | --- | --- | --- | --- | --- | --- | --- |
-| `LogisticRegression` (Winsor + OHE) | 0.3370 | 0.8259 | 23.01% | 28.48% | 0.02726 | $4,927.66 (`238` alerts) |
+| `LogisticRegression` (Winsor + OHE) | 0.3370 | 0.8259 | 23.01% | 28.48% | 0.02726 | $4,927.66 (`238` алертов) |
 | `LightGBM` (raw) | 0.5044 | 0.9058 | 34.85% | 41.52% | 0.02301 | -- |
-| `LightGBM + Platt` (Champion) | 0.5044 | 0.9058 | 34.85% | 41.52% | 0.02305 | $22,818.01 (`443` alerts, 92.3% prec) |
+| `LightGBM + Platt` (Champion) | 0.5044 | 0.9058 | 34.85% | 41.52% | 0.02305 | $22,818.01 (`443` алерта, precision 92.3%) |
 | `LightGBM + Isotonic` | 0.4929 | 0.9054 | 34.38% | 39.82% | 0.02315 | -- |
 
-At the validation-calibrated `0.5%` queue cutoff (`0.9725`), the Champion generates `443` alerts (`0.375%` rate, `0.030%` FPR, `$29,463.01` prevented loss minus `$6,645.00` review cost). By contrast, an F1-optimal cutoff (`0.2990`) triggers `3,186` alerts (`2.70%` rate, `5.4x` over queue capacity).
+При пороге `0.9725`, откалиброванном на квоте `0.5%` validation-сплита, Champion-модель на OOT выдает `443` алерта (`0.375%` трафика, `0.030%` FPR, предотвращено потерь `$29,463.01` при затратах на разбор `$6,645.00`). Для сравнения, оптимизация порога по F1 (`0.2990`) генерирует `3,186` алертов (`2.70%` трафика — в `5.4x` выше лимита очереди).
 
-### Delayed Feedback Degradation (Train + Val -> OOT)
+### Деградация при Delayed Feedback (Train + Val -> OOT)
 
-| Regime | Corrupted Frauds | PR-AUC | ROC-AUC | Recall @ 0.5% FPR | Brier Score | Net Savings |
+| Режим обучения | Искажено фрода | PR-AUC | ROC-AUC | Recall @ 0.5% FPR | Brier Score | Net Savings |
 | --- | --- | --- | --- | --- | --- | --- |
 | Oracle (`0d` delay) | 0 | 0.5689 | 0.9224 | 40.12% | 0.02104 | $18,599.77 |
 | Naive `14d` delay | 1,336 | 0.5004 | 0.9097 | 31.90% | 0.02388 | $9,071.65 |
 | Naive `30d` delay | 3,487 | 0.2201 | 0.6892 | 13.00% | 0.03061 | $4,594.48 |
 | Maturity-censored `30d` | 0 | 0.5008 | 0.9046 | 34.90% | 0.02309 | $17,241.59 |
 
-### Inference Latency and Load Benchmark
+### Latency инференса и нагрузочный тест
 
-- **ONNX Runtime microbenchmark (`champion.onnx`, single-row CPU):** `p50 = 0.130 ms`, `p95 = 0.457 ms`, `p99 = 0.833 ms` (`< 4e-7` discrepancy vs LightGBM native `predict_proba`).
-- **Redpanda end-to-end stream (`2,000` real OOT events):** producer published at `959.4` events/s (`2.085s`); sequential consumer scored all `2,000` events via `FastAPI + ONNX + Docker Redis + PostgreSQL` with `0` errors, `9` alerts (`0.45%` alert rate), client `p50 = 5.28 ms`, `p95 = 6.82 ms`, `p99 = 7.90 ms`. All `2,000` champion + background shadow decisions landed in PostgreSQL (`mean |champion - shadow| = 0.0274`).
-- **Docker Compose HTTP `/score` load test (`3,000` real OOT events, `150` warmup, `concurrency=16`, 4-worker `uvicorn` container + `redis:7-alpine` + `postgres:16-alpine`):** `570.15 RPS` (`5.262s`), `0` errors, `11` alerts (`0.367%` alert rate); server handler latency `p50 = 4.28 ms`, `p95 = 9.63 ms`, `p99 = 12.59 ms`; client-observed HTTP latency `p50 = 25.22 ms`, `p95 = 40.34 ms`, `p99 = 51.75 ms` (AMD Ryzen 7 7735H, 16 logical CPUs, 15.2 GB RAM, Windows 11 Docker Desktop).
+- **Микробенчмарк ONNX Runtime (`champion.onnx`, single-row CPU):** `p50 = 0.130 ms`, `p95 = 0.457 ms`, `p99 = 0.833 ms` (расхождение с нативным `predict_proba` LightGBM `< 4e-7`).
+- **Сквозной поток через Redpanda (`2,000` реальных OOT-событий):** producer отправил события со скоростью `959.4` events/s (`2.085s`); последовательный consumer проскорил `2,000/2,000` событий через `FastAPI + ONNX + Docker Redis + PostgreSQL` с `0` ошибок (`9` алертов = `0.45%`), client `p50 = 5.28 ms`, `p95 = 6.82 ms`, `p99 = 7.90 ms`. В PostgreSQL записаны все `2,000` champion- и фоновых shadow-скоров (среднее `|champion - shadow| = 0.0274`).
+- **Нагрузочный тест HTTP `/score` на Docker Compose (`3,000` реальных OOT-событий, `150` warmup, `concurrency=16`, `uvicorn --workers 4` + `redis:7-alpine` + `postgres:16-alpine`):** `570.15 RPS` (`5.262s`), `0` ошибок, `11` алертов (`0.367%`); server handler latency `p50 = 4.28 ms`, `p95 = 9.63 ms`, `p99 = 12.59 ms`; client-observed latency `p50 = 25.22 ms`, `p95 = 40.34 ms`, `p99 = 51.75 ms` (AMD Ryzen 7 7735H, 16 logical CPUs, 15.2 GB RAM, Windows 11 Docker Desktop).
 
-### Drift Monitoring (`Train` vs `OOT` and Live Replay)
+### Мониторинг дрейфа (`Train` vs `OOT` и Replay)
 
-Champion score PSI is `0.0027` (`stable`) on full OOT (`118,107` rows) and `0.0053` (`stable`) on the `2,000` replayed decisions queried from PostgreSQL. Key feature CSI highlights `D15` (`0.1007`, `moderate_shift` due to elapsed account-age delta across months) and `id_02` (`0.0596`, `stable`).
+PSI скоров Champion-модели составляет `0.0027` (`stable`) на всем OOT (`118,107` строк) и `0.0053` (`stable`) по `2,000` записям replay из PostgreSQL. По CSI признаков выделяются `D15` (`0.1007`, `moderate_shift` из-за сдвига давности истории с течением времени) и `id_02` (`0.0596`, `stable`).
 
-## Diagnostic Plots
+## Диагностические графики
 
-![PR Curve and Low-FPR Operating Region](reports/figures/pr_recall_at_fpr.png)
+![PR-кривая и область низкого FPR](reports/figures/pr_recall_at_fpr.png)
 
-![Delayed Feedback Degradation](reports/figures/delayed_feedback_degradation.png)
+![Деградация при задержке разметки](reports/figures/delayed_feedback_degradation.png)
 
-![HTTP Scoring Latency Distribution](reports/figures/latency_distribution.png)
+![Распределение latency HTTP-запросов](reports/figures/latency_distribution.png)
 
-## Engineering Documentation
+## Инженерная документация
 
-- [Data Audit](docs/data_audit.md) — channel missingness (MNAR), monthly non-stationarity, sub-cent FX signal, and same-second bursts.
-- [Rejected Hypotheses and Experiments](docs/experiments.md) — `class_weight="balanced"`, `SMOTE`, heavy 3-model ensemble, and 30d velocity window measurements.
-- Architecture Decision Records:
-  - [ADR 001: ONNX Runtime Serving](docs/adr/001-onnx-runtime-serving.md)
-  - [ADR 002: Thin Redis Feature Layer](docs/adr/002-redis-online-features.md)
-  - [ADR 003: Capacity-Constrained Threshold Policy](docs/adr/003-threshold-capacity-policy.md)
+- [Аудит данных (data_audit.md)](docs/data_audit.md) — структурные пропуски (MNAR), нестационарность по 30-дневным окнам, sub-cent FX-признаки и всплески в пределах одной секунды.
+- [Эксперименты и отклоненные гипотезы (experiments.md)](docs/experiments.md) — замеры `class_weight="balanced"`, `SMOTE`, 3-модельного ансамбля и 30-дневного окна velocity.
+- Architecture Decision Records (ADR):
+  - [ADR 001: ONNX Runtime для сервинга моделей](docs/adr/001-onnx-runtime-serving.md)
+  - [ADR 002: Тонкий слой над Redis вместо Feast](docs/adr/002-redis-online-features.md)
+  - [ADR 003: Выбор порога по квоте алертов вместо F1](docs/adr/003-threshold-capacity-policy.md)
 
-## Known Limitations
+## Known Limitations (ограничения текущей реализации)
 
-1. **Multi-worker Prometheus counters:** `scoring-api` runs `uvicorn --workers 4` without `PROMETHEUS_MULTIPROC_DIR`; each `/metrics` scrape reports one worker's local counters rather than an aggregated sum across all four workers.
-2. **Composite entity key (`card1_card2`):** IEEE-CIS lacks an explicit `customer_id`. Missing `card2` (`1.51%`) maps to a shared `"na"` bucket, and cross-card account compromises are not linked.
-3. **Static cutoff under score drift:** A fixed validation quantile cutoff (`0.9725`) under-alerts when score means shrink under label delay (`94` alerts at `14d` naive delay vs `338` oracle), requiring periodic threshold recalibration.
-4. **External metadata dependency:** Categorical vocabularies and Platt coefficients live in `feature_metadata.json` outside `champion.onnx`, so model and metadata artifacts must be deployed atomically.
+1. **Счетчики Prometheus при `--workers 4`:** контейнер `scoring-api` запускает 4 воркера `uvicorn` без `PROMETHEUS_MULTIPROC_DIR`, поэтому `/metrics` отдает счетчики только одного из воркеров, обработавшего scrape-запрос.
+2. **Составной ключ сущности (`card1_card2`):** в IEEE-CIS нет сквозного `customer_id`; пропущенный `card2` (`1.51%`) попадает в общий бакет `"na"`, а транзакции разных карт одного клиента не связываются.
+3. **Статический порог при сдвиге скоров:** фиксированный квантильный порог (`0.9725`) снижает число алертов при сжатии скоров из-за delayed feedback (`94` алерта при наивной задержке 14д против `338` у Oracle), что требует регулярной рекалибровки.
+4. **Внешний файл метаданных:** словари категорий и коэффициенты Platt хранятся в `feature_metadata.json` отдельно от `champion.onnx` и должны деплоиться атомарно.
 
-## Reproducible Setup
+## Воспроизводимый запуск
 
 ```bash
 uv sync --extra dev
@@ -97,7 +97,7 @@ uv run python -m tx_fraud.monitoring.drift_report
 uv run pytest -v
 ```
 
-Full containerized stack (Redpanda on `19092`, Redis on `16379`, FastAPI + ONNX on `8000`, PostgreSQL on `15432`, Prometheus on `9090`, Grafana on `3000`):
+Запуск полного Docker-стека (Redpanda на `19092`, Redis на `16379`, FastAPI + ONNX на `8000`, PostgreSQL на `15432`, Prometheus на `9090`, Grafana на `3000`):
 
 ```bash
 docker compose up -d --build

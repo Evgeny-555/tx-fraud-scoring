@@ -1,15 +1,15 @@
-# ADR 002: Thin Redis Feature Layer Over Feast
+# ADR 002: Тонкий слой над Redis вместо Feast
 
-## Status
-Accepted
+## Статус
+Принято
 
-## Context
-Real-time scoring requires sliding-window entity velocity aggregates (1h, 24h, 7d counts/sums, 24h distinct devices/merchants, time since previous event) that match DuckDB offline point-in-time joins within `1e-5`, including same-second tie-breaking.
+## Контекст
+Онлайн-скоринг требует скользящих velocity-агрегатов по сущности (количество и сумма за 1h, 24h, 7d, число уникальных устройств/мерчантов за 24h, время с прошлой транзакции), совпадающих с offline-запросами DuckDB с точностью `<= 1e-5`, включая разрешение совпадений в пределах одной секунды.
 
-## Decision
-Implement a thin Redis Sorted Set (`ZSET`) wrapper (`src/tx_fraud/features/online.py`) using two keys per `card1_card2` entity: `txf:win:{entity_id}` (pruned at 7d, holding ~107 entries on average vs 387 for 30d) and `txf:last:{entity_id}` (capped to 8 entries for `time_since_prev_tx` across >7d gaps).
+## Решение
+Реализовать тонкую обертку над Redis Sorted Set (`ZSET`) в `src/tx_fraud/features/online.py` с двумя ключами на сущность `card1_card2`: `txf:win:{entity_id}` (с очисткой старше 7d, в среднем ~107 элементов против 387 для 30d) и `txf:last:{entity_id}` (ограничен 8 последними записями для точного `time_since_prev_tx` при перерывах >7d).
 
-## Consequences
-- Guarantees offline/online numerical parity (`<= 1e-5` across all 152 tested events) with two pipelined Redis commands and zero external feature-store control plane.
-- Keeps local Compose stack lightweight (`redis:7-alpine` alongside Redpanda, FastAPI, Postgres, Prometheus, Grafana).
-- Trade-off: No web feature catalog UI, lineage graph, or multi-team RBAC; historical point-in-time backfills stay in DuckDB (`offline.py`).
+## Последствия
+- Обеспечен точный offline/online parity (`<= 1e-5` на всех 152 проверенных событиях, включая односекундные всплески) за два конвейерных запроса к Redis без внешнего control plane.
+- Локальный Docker-стек остается компактным (`redis:7-alpine` рядом с Redpanda, FastAPI, Postgres, Prometheus и Grafana).
+- Компромисс: отсутствует UI-каталог признаков, граф зависимостей и кросс-командный RBAC; исторический backfill остается на DuckDB (`offline.py`).

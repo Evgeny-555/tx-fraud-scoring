@@ -65,9 +65,9 @@ def plot_pr_and_low_fpr(
         color=NEUTRAL_COLOR,
         linestyle=":",
         linewidth=1.2,
-        label=f"Base rate ({base_rate:.2%})",
+        label=f"Базовая доля фрода ({base_rate:.2%})",
     )
-    ax1.set_title("Precision-Recall Curve (OOT)", fontsize=10, pad=8)
+    ax1.set_title("Precision-Recall кривая (OOT)", fontsize=10, pad=8)
     ax1.set_xlabel("Recall", fontsize=9)
     ax1.set_ylabel("Precision", fontsize=9)
     ax1.set_xlim(0.0, 1.0)
@@ -101,16 +101,16 @@ def plot_pr_and_low_fpr(
     ax2.annotate(f"{r05_ch:.1f}%", xy=(0.5, r05_ch), xytext=(0.56, r05_ch - 3.5), fontsize=8.5)
     ax2.annotate(f"{r10_ch:.1f}%", xy=(1.0, r10_ch), xytext=(1.06, r10_ch - 3.5), fontsize=8.5)
 
-    ax2.set_title("Low-FPR Operating Region (0% - 2% FPR)", fontsize=10, pad=8)
-    ax2.set_xlabel("False Positive Rate (%)", fontsize=9)
-    ax2.set_ylabel("Fraud Recall (%)", fontsize=9)
+    ax2.set_title("Рабочая область низкого FPR (0% - 2% FPR)", fontsize=10, pad=8)
+    ax2.set_xlabel("FPR (%)", fontsize=9)
+    ax2.set_ylabel("Recall по фроду (%)", fontsize=9)
     ax2.set_xlim(0.0, 2.0)
     ax2.set_ylim(0.0, 60.0)
     ax2.legend(frameon=False, fontsize=8.5, loc="lower right")
     _style_axis(ax2)
 
     fig.suptitle(
-        "LightGBM + Platt lifts Recall @ 0.5% FPR from 23.0% to 34.9% on unseen OOT",
+        "LightGBM + Platt повышает Recall @ 0.5% FPR с 23.0% до 34.9% на OOT",
         fontsize=11,
         fontweight="bold",
         y=0.99,
@@ -152,8 +152,8 @@ def plot_delayed_feedback(delayed_path: Path, out_path: Path) -> None:
     ax1.set_xticks(x)
     ax1.set_xticklabels(labels)
     ax1.set_ylim(0.0, 0.68)
-    ax1.set_ylabel("Score", fontsize=9)
-    ax1.set_title("Detection Quality Under Label Delay (OOT)", fontsize=10, pad=8)
+    ax1.set_ylabel("Метрика", fontsize=9)
+    ax1.set_title("Качество детектирования при задержке меток (OOT)", fontsize=10, pad=8)
     ax1.legend(frameon=False, fontsize=8.5, loc="upper right")
     _style_axis(ax1)
 
@@ -171,12 +171,12 @@ def plot_delayed_feedback(delayed_path: Path, out_path: Path) -> None:
     ax2.set_xticks(x)
     ax2.set_xticklabels(labels)
     ax2.set_ylim(0.0, 24.0)
-    ax2.set_ylabel("Net Savings at Fixed Threshold ($k USD)", fontsize=9)
-    ax2.set_title("Economic Savings and Calibration Stability", fontsize=10, pad=8)
+    ax2.set_ylabel("Net Savings на фиксированном пороге ($k USD)", fontsize=9)
+    ax2.set_title("Экономический эффект и стабильность калибровки", fontsize=10, pad=8)
     _style_axis(ax2)
 
     fig.suptitle(
-        "Naive 30d delay collapses PR-AUC (0.569 to 0.220); maturity censoring restores 0.501",
+        "Наивный delay 30d роняет PR-AUC (0.569 -> 0.220); maturity censoring возвращает 0.501",
         fontsize=11,
         fontweight="bold",
         y=0.99,
@@ -210,14 +210,14 @@ def plot_latency_distribution(loadtest_path: Path, out_path: Path) -> None:
     )
 
     ax.set_title(
-        f"End-to-end /score latency: p50={p50:.2f} ms, p99={p99:.2f} ms "
-        f"at {rps:.1f} RPS (c={conc})",
+        f"Сквозная latency /score: p50={p50:.2f} ms, p99={p99:.2f} ms "
+        f"при {rps:.1f} RPS (c={conc})",
         fontsize=10.5,
         fontweight="bold",
         pad=10,
     )
-    ax.set_xlabel("Client-Observed Request Latency (ms)", fontsize=9)
-    ax.set_ylabel("Request Count", fontsize=9)
+    ax.set_xlabel("Клиентская latency запроса (ms)", fontsize=9)
+    ax.set_ylabel("Число запросов", fontsize=9)
     ax.legend(frameon=False, fontsize=9, loc="upper right")
     _style_axis(ax)
 

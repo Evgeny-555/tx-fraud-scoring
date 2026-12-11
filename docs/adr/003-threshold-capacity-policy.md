@@ -1,15 +1,15 @@
-# ADR 003: Capacity-Constrained Threshold Policy Over F1 Optimization
+# ADR 003: Выбор порога через квоту алертов вместо оптимизации F1
 
-## Status
-Accepted
+## Статус
+Принято
 
-## Context
-Manual fraud investigation is bounded by analyst review capacity (`0.5%` of transaction volume at `$15` per alert). Choosing a classification cutoff via F1 ignores review queue limits and asymmetric dollar losses.
+## Контекст
+Ручная проверка фрода ограничена пропускной способностью команды аналитиков (`0.5%` потока транзакций при стоимости разбора `$15` за алерт). Выбор порога по максимуму F1 игнорирует лимит очереди и асимметричную цену ошибки.
 
-## Decision
-Select the decision cutoff from validation score quantiles matching the `0.5%` alert capacity budget (`champion_capacity_threshold = 0.9725`), and track net economic savings (`0.80 * prevented_fraud_usd - 15 * alerts`).
+## Решение
+Фиксировать рабочий порог по квантилю скоров на validation-сплите под бюджет `0.5%` алертов (`champion_capacity_threshold = 0.9725`) и оценивать чистый экономический эффект (`0.80 * prevented_fraud_usd - 15 * alerts`).
 
-## Consequences
-- On OOT (`118,107` transactions), the policy triggers `443` alerts (`0.375%` rate, `92.33%` precision, `0.030%` FPR, `$22,818.01` net savings), remaining strictly within review capacity.
-- By contrast, the validation F1-optimal cutoff (`0.2990`) triggers `3,186` alerts (`2.70%` rate, `5.4x` over queue capacity) with `1,413` false positives.
-- Trade-off: A static validation threshold under-alerts if score distributions shift downward under chargeback label delay (`94` alerts under 14d naive delay), requiring periodic quantile recalibration.
+## Последствия
+- На OOT (`118,107` транзакций) политика генерирует `443` алерта (`0.375%` потока, precision `92.33%`, FPR `0.030%`, Net Savings `$22,818.01`), укладываясь в лимит очереди.
+- Оптимальный по F1 порог на validation (`0.2990`) дает `3,186` алертов (`2.70%` потока — в `5.4x` выше квоты) и `1,413` ложных срабатываний.
+- Компромисс: статический validation-порог недобирает алерты при сжатии распределения скоров из-за delayed feedback (`94` алерта при 14d наивной задержке), что требует периодической рекалибровки квантилей.
