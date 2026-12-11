@@ -1,0 +1,13 @@
+.venv/
+.git/
+data/
+artifacts/
+reports/
+tests/
+docs/
+loadtest/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+LOCAL_DEFENSE_NOTES.md
