@@ -1,0 +1,38 @@
+paths:
+  raw_dir: data/raw
+  processed_dir: data/processed
+  artifacts_dir: artifacts
+  reports_dir: reports
+
+dataset:
+  hf_repo: aliceczr/ieee-fraud-detection
+  transaction_file: train_transaction.csv
+  identity_file: train_identity.csv
+  # Temporal split boundaries by fraction of time-sorted events
+  train_frac: 0.65
+  val_frac: 0.15
+  # Remaining 0.20 is Out-Of-Time (OOT) test
+
+features:
+  windows_sec:
+    1h: 3600
+    24h: 86400
+    7d: 604800
+  # Reference epoch for deriving synthetic wall-clock calendar attributes from TransactionDT
+  reference_epoch_ts: 1512086400  # 2017-12-01T00:00:00Z
+
+economics:
+  alert_capacity_rate: 0.005  # Max 0.5% of incoming transactions routed to analyst queue
+  review_cost_usd: 15.0       # Analyst investigation cost per alerted transaction
+  fraud_recovery_rate: 0.80   # Fraction of detected fraud amount prevented/recovered
+
+modeling:
+  random_state: 42
+  delayed_feedback_days: [14, 30]
+
+serving:
+  redis_url: redis://localhost:6379/0
+  postgres_dsn: postgresql://fraud:fraud@localhost:5432/fraud_db
+  kafka_bootstrap: localhost:19092
+  kafka_topic: transactions.raw
+  alert_threshold_source: val_capacity_0.5pct
